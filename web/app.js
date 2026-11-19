@@ -31,8 +31,10 @@ const orbit=new OrbitControls(camera,renderer.domElement);orbit.target.set(0,1,0
 const gizmo=new TransformControls(camera,renderer.domElement);gizmo.setSize(.8);scene.add(gizmo.getHelper());const pivot=new THREE.Object3D();scene.add(pivot);
 const boxes=new THREE.Group();scene.add(boxes);const ray=new THREE.Raycaster(),pointer=new THREE.Vector2(),ground=new THREE.Plane(new THREE.Vector3(0,1,0),0);
 let pointerDown=null,dragSnapshot=null,multiStart=null,dragging=false,lastStats=0;
+const canvas = renderer.domElement;
+let viewMove = null, canvasPointer = null;
 const resize=new ResizeObserver(()=>{const r=viewport.getBoundingClientRect();camera.aspect=r.width/r.height;camera.updateProjectionMatrix();renderer.setSize(r.width,r.height)});resize.observe(viewport);
-function animate(now){requestAnimationFrame(animate);orbit.update();renderer.render(scene,camera);if(now-lastStats>700){lastStats=now;$('#render-stats').textContent=`${(renderer.info.render.triangles/1000).toFixed(0)}k 三角面`;}}
+function animate(now){requestAnimationFrame(animate);if(!viewMove)orbit.update();renderer.render(scene,camera);if(now-lastStats>700){lastStats=now;$('#render-stats').textContent=`${(renderer.info.render.triangles/1000).toFixed(0)}k 三角面`;}}
 requestAnimationFrame(animate);
 
 function primitive(kind,color){
@@ -101,38 +103,175 @@ function syncWorld(force=false){
   stats();selectionBoxes();
 }
 function selectionBoxes(){for(const c of [...boxes.children]){boxes.remove(c);c.geometry?.dispose();c.material?.dispose()}for(const id of selection){const o=objects.get(id);if(!o||!o.visible)continue;const box=new THREE.Box3().setFromObject(o);if(!box.isEmpty()){const h=new THREE.Box3Helper(box,0x497959);h.material.depthTest=false;h.material.transparent=true;h.material.opacity=.8;h.renderOrder=99;boxes.add(h)}}}
-function updateGizmo(){gizmo.detach();const nodes=selectedNodes().filter(n=>!n.locked&&n.visible!==false);if(!nodes.length)return;
+function updateGizmo(){gizmo.detach();const nodes=movableSelection();if(!nodes.length)return;
   if(nodes.length===1){gizmo.attach(objects.get(nodes[0].id));return}
   const c=new THREE.Vector3();nodes.forEach(n=>c.add(new THREE.Vector3(...n.position)));c.multiplyScalar(1/nodes.length);pivot.position.copy(c);pivot.rotation.set(0,0,0);pivot.scale.set(1,1,1);gizmo.setMode('translate');$$('[data-mode]').forEach(e=>e.classList.toggle('active',e.dataset.mode==='translate'));gizmo.attach(pivot);
 }
 function selectedNodes(){return doc?.nodes.filter(n=>selection.has(n.id))||[]}
-function select(ids,add=false){if(!add)selection.clear();for(const id of ids){const n=doc.nodes.find(n=>n.id===id);if(n){if(add&&selection.has(id))selection.delete(id);else selection.add(id)}}updateGizmo();selectionBoxes();inspector();outliner();stats();const ns=selectedNodes();$('#selection-toolbar').hidden=!ns.length;$('#selection-label').textContent=ns.length===1?ns[0].name:`已选 ${ns.length} 个物件`;$('#ungroup').hidden=ns.length!==1||!doc.definitions[ns[0]?.assetId]}
+function movableSelection(){return selectedNodes().filter(n=>!n.locked&&n.visible!==false)}
+function select(ids,add=false){finishViewMove(false);if(!add)selection.clear();for(const id of ids){const n=doc.nodes.find(n=>n.id===id);if(n){if(add&&selection.has(id))selection.delete(id);else selection.add(id)}}updateGizmo();selectionBoxes();inspector();outliner();stats();const ns=selectedNodes();$('#selection-toolbar').hidden=!ns.length;$('#selection-label').textContent=ns.length===1?ns[0].name:`已选 ${ns.length} 个物件`;$('#ungroup').hidden=ns.length!==1||!doc.definitions[ns[0]?.assetId]}
 function remember(snapshot=doc){history.push(JSON.stringify(snapshot));if(history.length>60)history.shift();future=[];historyButtons()}
 function historyButtons(){$('#undo').disabled=!history.length;$('#redo').disabled=!future.length}
 function markDirty(){dirty=true;editVersion++;$('#save-dot').classList.add('dirty');$('#save-state').textContent='待保存';clearTimeout(saveTimer);saveTimer=setTimeout(save,700);stats()}
-function edit(fn,{rebuild=false,library=false}={}){remember();fn();syncWorld(rebuild);outliner();inspector();updateGizmo();if(library)renderLibrary();markDirty();select([...selection])}
+function edit(fn,{rebuild=false,library=false}={}){finishViewMove(false);remember();fn();syncWorld(rebuild);outliner();inspector();updateGizmo();if(library)renderLibrary();markDirty();select([...selection])}
 async function save(){if(!dirty||saving||conflict)return;saving=true;const version=editVersion;try{const r=await api('/api/project',{project:clone(doc),revision,source:'web'});revision=r.revision;if(version===editVersion){dirty=false;$('#save-dot').classList.remove('dirty');$('#save-state').textContent='已保存本机'}else saveTimer=setTimeout(save,100)}catch(e){$('#save-state').textContent='保存失败';if(e.status===409){conflict=true;$('#external-update').hidden=false}else toast('自动保存：'+e.message,true)}finally{saving=false}}
-function loadProject(project,{keepCamera=true,undoable=false}={}){if(undoable)remember();doc=clone(project);doc.definitions??={};doc.settings??={snap:1,rotateSnap:15};ground.constant=-(doc.settings.groundHeight||0);selection.clear();$('#project-name').value=doc.name;syncWorld(true);select([]);renderLibrary();setSnap();if(!keepCamera)overview();if(undoable)markDirty()}
+function loadProject(project,{keepCamera=true,undoable=false}={}){finishViewMove(false);if(undoable)remember();doc=clone(project);doc.definitions??={};doc.settings??={snap:1,rotateSnap:15};ground.constant=-(doc.settings.groundHeight||0);selection.clear();$('#project-name').value=doc.name;syncWorld(true);select([]);renderLibrary();setSnap();if(!keepCamera)overview();if(undoable)markDirty()}
 function undo(){if(!history.length)return;const ids=[...selection];future.push(JSON.stringify(doc));const v=JSON.parse(history.pop());loadProject(v);select(ids);historyButtons();markDirty()}
 function redo(){if(!future.length)return;const ids=[...selection];history.push(JSON.stringify(doc));loadProject(JSON.parse(future.pop()));select(ids);historyButtons();markDirty()}
 gizmo.addEventListener('dragging-changed',e=>{dragging=e.value;orbit.enabled=!e.value;if(e.value){dragSnapshot=clone(doc);multiStart=gizmo.object===pivot?{origin:pivot.position.clone(),nodes:selectedNodes().filter(n=>!n.locked).map(n=>({id:n.id,p:[...n.position]}))}:null}else{if(dragSnapshot&&JSON.stringify(dragSnapshot)!==JSON.stringify(doc)){remember(dragSnapshot);markDirty();outliner()}dragSnapshot=null;multiStart=null;inspector();selectionBoxes()}});
 gizmo.addEventListener('objectChange',()=>{if(!doc||!gizmo.object)return;if(multiStart){const delta=pivot.position.clone().sub(multiStart.origin);for(const original of multiStart.nodes){const n=doc.nodes.find(n=>n.id===original.id);if(n){n.position=original.p.map((x,i)=>x+delta.getComponent(i));applyTransform(objects.get(n.id),n)}}}else{const id=gizmo.object.userData.nodeId,n=doc.nodes.find(n=>n.id===id);if(n)Object.assign(n,readTransform(gizmo.object))}selectionBoxes();if(!dragging){inspector();markDirty()}});
 function setSnap(){const snap=Number(doc?.settings?.snap||0);gizmo.setTranslationSnap(snap||null);gizmo.setRotationSnap(snap?rad(doc.settings.rotateSnap||15):null);gizmo.setScaleSnap(snap ? .1 : null);$('#snap-toggle').classList.toggle('active',!!snap);$('#snap-toggle').innerHTML=icon('magnet')+(snap?`吸附 ${snap} m`:'自由变换')}
 function setPointer(event){const r=renderer.domElement.getBoundingClientRect();pointer.set((event.clientX-r.left)/r.width*2-1,-(event.clientY-r.top)/r.height*2+1);ray.setFromCamera(pointer,camera)}
-renderer.domElement.addEventListener('pointerdown',e=>{pointerDown={x:e.clientX,y:e.clientY,button:e.button,axis:gizmo.axis,shift:e.shiftKey}});
+
+function startViewMove(){
+  if (!doc || dragging || canvasPointer?.buttons) return;
+  const nodes = movableSelection();
+  if (!nodes.length) {
+    toast('请先选择可见且未锁定的物件');
+    return;
+  }
+
+  camera.updateMatrixWorld();
+  const origin = new THREE.Vector3();
+  for (const node of nodes) origin.add(objects.get(node.id).position);
+  origin.divideScalar(nodes.length);
+  const forward = camera.getWorldDirection(new THREE.Vector3());
+  const depth = new THREE.Vector3().subVectors(origin, camera.position).dot(forward);
+  if (depth <= 0) {
+    toast('物件原点在镜头后方，请先按 F 聚焦');
+    return;
+  }
+
+  viewMove = {
+    nodes, origin, depth,
+    anchor: new THREE.Vector3(),
+    plane: new THREE.Plane(forward),
+    minDepth: Math.min(depth, camera.near * 1.1),
+    maxDepth: Math.max(depth, camera.far * 0.99),
+    pixels: new THREE.Vector2(),
+    delta: new THREE.Vector3(),
+  };
+  pointerDown = null;
+  gizmo.detach();
+  gizmo.enabled = orbit.enabled = false;
+  canvas.style.cursor = 'grabbing';
+  $('#transform-toolbar').hidden = true;
+  $('#selection-toolbar').hidden = true;
+  $('#viewport-help').hidden = true;
+  $('#view-move-help').hidden = false;
+}
+
+function previewViewMove(){
+  const {nodes, origin, depth, anchor, plane, pixels, delta} = viewMove;
+  const {width, height} = canvas.getBoundingClientRect();
+  if (!width || !height) return;
+  anchor.copy(origin).project(camera);
+  pointer.set(anchor.x + 2 * pixels.x / width, anchor.y - 2 * pixels.y / height);
+  ray.setFromCamera(pointer, camera);
+  // Vary the depth on the same screen ray so a wheel step keeps the anchor in place.
+  plane.constant = -plane.normal.dot(camera.position) - depth;
+  if (!ray.ray.intersectPlane(plane, delta)) return;
+  delta.sub(origin);
+  // The project document stays available to autosave and export at its last confirmed state.
+  for (const node of nodes) objects.get(node.id).position.fromArray(node.position).add(delta);
+  selectionBoxes();
+}
+
+function finishViewMove(commit){
+  if (!viewMove) return;
+  const {nodes, delta} = viewMove;
+  viewMove = null;
+  gizmo.enabled = orbit.enabled = true;
+  canvas.style.cursor = '';
+  $('#view-move-help').hidden = true;
+  $('#transform-toolbar').hidden = false;
+  $('#viewport-help').hidden = false;
+  $('#selection-toolbar').hidden = !selection.size;
+
+  if (commit && delta.lengthSq() > 1e-12) {
+    const positions = nodes.map(node => node.position.map((value, axis) => value + delta.getComponent(axis)));
+    if (positions.every(position => position.every(value => Math.abs(value) <= 1_000_000))) {
+      edit(() => nodes.forEach((node, i) => {node.position = positions[i]}));
+      return;
+    }
+    toast('位置超出允许范围', true);
+  }
+
+  for (const node of nodes) objects.get(node.id).position.fromArray(node.position);
+  updateGizmo();
+  selectionBoxes();
+}
+
+canvas.addEventListener('pointermove', event => {
+  if (viewMove && canvasPointer) {
+    viewMove.pixels.x += event.clientX - canvasPointer.x;
+    viewMove.pixels.y += event.clientY - canvasPointer.y;
+    previewViewMove();
+  }
+  canvasPointer = {x: event.clientX, y: event.clientY, buttons: event.buttons};
+});
+canvas.addEventListener('pointerleave', () => {canvasPointer = null});
+canvas.addEventListener('pointerup', event => {
+  if (canvasPointer) canvasPointer.buttons = event.buttons;
+});
+canvas.addEventListener('pointercancel', () => {
+  canvasPointer = null;
+  finishViewMove(false);
+});
+window.addEventListener('pointerdown', event => {
+  if (!viewMove) return;
+  if (event.target !== canvas) {
+    finishViewMove(false);
+    return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.button === 0 || event.button === 2) finishViewMove(event.button === 0);
+}, {capture: true});
+canvas.addEventListener('wheel', event => {
+  if (!viewMove) return;
+  event.preventDefault();
+  const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? canvas.clientHeight : 1;
+  const step = THREE.MathUtils.clamp(event.deltaY * unit * 0.001, -0.7, 0.7);
+  viewMove.depth = THREE.MathUtils.clamp(viewMove.depth * Math.exp(step), viewMove.minDepth, viewMove.maxDepth);
+  previewViewMove();
+}, {passive: false});
+window.addEventListener('blur', () => {
+  canvasPointer = null;
+  finishViewMove(false);
+});
+
+canvas.addEventListener('pointerdown',e=>{canvasPointer={x:e.clientX,y:e.clientY,buttons:e.buttons};pointerDown={x:e.clientX,y:e.clientY,button:e.button,axis:gizmo.axis,shift:e.shiftKey}});
 renderer.domElement.addEventListener('pointerup',e=>{if(!pointerDown||pointerDown.button!==0||dragging||pointerDown.axis||gizmo.axis)return;if(Math.hypot(e.clientX-pointerDown.x,e.clientY-pointerDown.y)>4)return;setPointer(e);const hit=ray.intersectObjects(world.children,true).find(h=>{let o=h.object;while(o.parent&&o.parent!==world)o=o.parent;return doc.nodes.find(n=>n.id===o.userData.nodeId)?.visible!==false});let o=hit?.object;while(o?.parent&&o.parent!==world)o=o.parent;select(o?[o.userData.nodeId]:[],e.shiftKey);if(o)rightTab('scene')});
 renderer.domElement.addEventListener('contextmenu',e=>e.preventDefault());
 viewport.addEventListener('dragover',e=>{if(e.dataTransfer.types.includes('text/starscene-asset')){e.preventDefault();e.dataTransfer.dropEffect='copy'}});
 viewport.addEventListener('drop',e=>{e.preventDefault();const id=e.dataTransfer.getData('text/starscene-asset');if(!id)return;setPointer(e);const p=new THREE.Vector3();if(ray.ray.intersectPlane(ground,p))placeAsset(id,p)});
 function overview(){camera.up.set(0,1,0);camera.position.set(57,49,62);orbit.target.set(0,1,0);camera.updateProjectionMatrix();orbit.update()}
-function fitSelection(all=false,top=false){const b=new THREE.Box3();for(const n of doc.nodes)if(n.visible!==false&&(all||selection.has(n.id))){const o=objects.get(n.id);if(o)b.union(new THREE.Box3().setFromObject(o))}if(b.isEmpty()){overview();return}const c=b.getCenter(new THREE.Vector3()),s=b.getSize(new THREE.Vector3()),distance=Math.max(s.x,s.z,s.y*1.5,6)*1.25;orbit.target.copy(c);if(top){camera.position.copy(c).add(new THREE.Vector3(.001,distance*1.4,.001));camera.up.set(0,0,-1)}else{camera.up.set(0,1,0);camera.position.copy(c).add(new THREE.Vector3(distance*.84,distance*.8,distance))}camera.updateProjectionMatrix();orbit.update()}
+function fitSelection(all=false,top=false){finishViewMove(false);const b=new THREE.Box3();for(const n of doc.nodes)if(n.visible!==false&&(all||selection.has(n.id))){const o=objects.get(n.id);if(o)b.union(new THREE.Box3().setFromObject(o))}if(b.isEmpty()){overview();return}const c=b.getCenter(new THREE.Vector3()),s=b.getSize(new THREE.Vector3()),distance=Math.max(s.x,s.z,s.y*1.5,6)*1.25;orbit.target.copy(c);if(top){camera.position.copy(c).add(new THREE.Vector3(.001,distance*1.4,.001));camera.up.set(0,0,-1)}else{camera.up.set(0,1,0);camera.position.copy(c).add(new THREE.Vector3(distance*.84,distance*.8,distance))}camera.updateProjectionMatrix();orbit.update()}
 
 async function placeAsset(id,position=new THREE.Vector3(0,doc.settings.groundHeight||0,0)){
   const a=byId.get(id)||doc.definitions[id];if(!a)return;
+  finishViewMove(false);
   const snap=doc.settings.snap||0;if(snap){position.x=Math.round(position.x/snap)*snap;position.z=Math.round(position.z/snap)*snap}
   const n={id:uid(),assetId:id,name:a.name,position:position.toArray(),rotation:[0,0,0],scale:[1,1,1],visible:true,locked:false,layer:doc.definitions[id]?'生成资产':a.tags?.includes('植被')?'自然':a.primitive?'基元':'场景'};
   remember();doc.nodes.push(n);syncWorld();markDirty();select([n.id]);rightTab('scene');
-  await loads.get(n.id);if(!doc.nodes.includes(n))return;const o=objects.get(n.id);if(o&&!doc.definitions[id]){const box=new THREE.Box3().setFromObject(o);if(!box.isEmpty()&&Math.abs(box.min.y-position.y)<100){n.position[1]-=box.min.y-position.y;applyTransform(o,n);selectionBoxes();inspector();markDirty()}}
+  await loads.get(n.id);
+  if (!doc.nodes.includes(n)) return;
+  const o = objects.get(n.id);
+  if (o && !doc.definitions[id]) {
+    const box = new THREE.Box3().setFromObject(o);
+    const footOffset = box.min.y - o.position.y;
+    if (!box.isEmpty() && Math.abs(footOffset) < 100) {
+      n.position[1] -= footOffset;
+      if (viewMove?.nodes.includes(n)) previewViewMove();
+      else {
+        applyTransform(o, n);
+        selectionBoxes();
+      }
+      inspector();
+      markDirty();
+    }
+  }
 }
 function duplicate(){const ns=selectedNodes();if(!ns.length)return;const ids=[];edit(()=>{for(const n of ns){const c=clone(n);c.id=uid();c.name=n.name+' 副本';c.position[0]+=doc.settings.snap||2;c.position[2]+=doc.settings.snap||2;c.locked=false;doc.nodes.push(c);ids.push(c.id)}selection=new Set(ids)})}
 function removeSelection(){if(!selection.size)return;edit(()=>{doc.nodes=doc.nodes.filter(n=>!selection.has(n.id)||n.locked);selection.clear()})}
@@ -189,7 +328,7 @@ $$('[data-ai-mode]').forEach(e=>e.onclick=()=>{aiMode=e.dataset.aiMode;$$('[data
 $$('[data-idea]').forEach(e=>e.onclick=()=>{$('#idea').value=e.dataset.idea;$('#idea').focus()});
 
 async function exportGia(){const dialog=$('#export-dialog'),root=$('#export-content');root.replaceChildren(el('p','modal-lead','正在展开组合、写入静态单位 GIA 并回读检查…'));dialog.showModal();$('#export').disabled=true;try{const r=await api('/api/export',{project:clone(doc)}),report=r.report,isStatic=report.exportMode==='static_entities';root.replaceChildren();const counts=el('div','export-counts'),values=isStatic?[[report.visibleObjects,'可见场景物件'],[report.staticEntities??report.checks.entities??report.expandedComponents,'独立静态单位'],[report.checks.parents??0,'动态父实体']]:[[report.visibleObjects,'可见场景物件'],[report.expandedComponents,'原生装饰组件'],[report.checks.parents,'场景分组']];for(const [v,t] of values){const e=el('div');e.append(el('b','',v),el('span','',t));counts.append(e)}root.append(counts);for(const text of ['文件头尾与长度',isStatic?'原生编号与静态单位配置':'原生编号与父子引用','模板编号、颜色与世界变换回读'])root.append(el('div','check-result',text+' · 通过'));root.append(el('div','pending-note','文件检查已通过。千星原生编辑器实际导入、碰撞和负载仍需复验。'+(isStatic?' 固定布景使用独立静态单位，不创建动态父实体。':'')+(report.userBindings.length?' 此场景含用户指定的编号绑定，请同时确认模型对应关系。':'')));const a=el('a','download-button','下载场景包 .zip');a.href=r.url;a.download=r.filename;root.append(a);const details=el('details');details.append(el('summary','','如何导入千星奇域'));details.append(el('p','','解压后，将 .gia 放入 Beyond_Local_Export 文件夹，在千星编辑器的“资产导入导出管理 → 加载外部资产”中载入。\n'+(isStatic?'导入独立静态单位，保留文件中各物件的位置、旋转和原缩放；没有父级，不需要改为 0.01。工程中的组合已展开。':'这是旧版动态装饰物格式；按包内说明保留父级变换。')+'\nZIP 内含工程、组件清单、检查报告与完整操作说明。'));root.append(details);toast('GIA 导出完成，文件回读检查通过')}catch(e){root.replaceChildren(el('p','modal-lead',e.message));if(e.data?.blocked){const list=el('div','blocked-list');for(const b of e.data.blocked.slice(0,60))list.append(el('div','',b.name+' · '+b.assetId));root.append(list);const b=el('button','secondary wide','在场景中选择待绑定物件');b.onclick=()=>{select([...new Set(e.data.blocked.map(x=>x.id))]);rightTab('scene');dialog.close()};root.append(b)}}finally{$('#export').disabled=false}}
-async function exportGLB(){const button=$('#export-glb');button.disabled=true;toast('正在整理场景模型与贴图…');try{await Promise.all([...loads.values()]);if(modelErrors.size)throw new Error('存在预览加载失败的模型，请先解决再导出 GLB');const output=new THREE.Group();output.name=doc.name;for(const n of doc.nodes)if(n.visible!==false){const v=cloneSkeleton(objects.get(n.id));v.traverse(o=>{if(o.isBox3Helper)throw new Error('仍有模型尚未加载')});output.add(v)}const result=await new GLTFExporter().parseAsync(output,{binary:true,onlyVisible:true});download(result,safeName(doc.name)+'.glb','model/gltf-binary');toast('GLB 已导出，可拖入 Blender')}catch(e){toast('GLB 导出：'+e.message,true)}finally{button.disabled=false}}
+async function exportGLB(){const button=$('#export-glb');button.disabled=true;toast('正在整理场景模型与贴图…');try{await Promise.all([...loads.values()]);if(modelErrors.size)throw new Error('存在预览加载失败的模型，请先解决再导出 GLB');const output=new THREE.Group();output.name=doc.name;for(const n of doc.nodes)if(n.visible!==false){const v=cloneSkeleton(objects.get(n.id));v.traverse(o=>{if(o.isBox3Helper)throw new Error('仍有模型尚未加载')});applyTransform(v,n);output.add(v)}const result=await new GLTFExporter().parseAsync(output,{binary:true,onlyVisible:true});download(result,safeName(doc.name)+'.glb','model/gltf-binary');toast('GLB 已导出，可拖入 Blender')}catch(e){toast('GLB 导出：'+e.message,true)}finally{button.disabled=false}}
 function openSettings(){const d=$('#settings-dialog');$('#provider-url').value=provider.baseUrl||'';$('#provider-model').value=provider.model||'';$('#provider-key').value='';$('#provider-key').placeholder=provider.hasKey?'内存中已有密钥；留空保持':'本地无鉴权服务可以留空';$('#provider-json').checked=provider.jsonMode!==false;$('#provider-token-parameter').value=provider.tokenParameter||'max_tokens';$('#provider-max-tokens').value=provider.maxTokens||12000;d.showModal()}
 $('#save-provider').onclick=async()=>{try{provider=await api('/api/provider',{baseUrl:$('#provider-url').value,model:$('#provider-model').value,apiKey:$('#provider-key').value,jsonMode:$('#provider-json').checked,tokenParameter:$('#provider-token-parameter').value,maxTokens:Number($('#provider-max-tokens').value)});$('#provider-key').value='';$('#settings-dialog').close();toast('接口设置已保存，密钥仅保留在服务内存')}catch(e){toast(e.message,true)}};
 $('#clear-key').onclick=async()=>{try{provider=await api('/api/provider',{clearKey:true});$('#provider-key').value='';toast('内存密钥已清除')}catch(e){toast(e.message,true)}};
@@ -207,7 +346,43 @@ $('#project-name').onchange=e=>{edit(()=>doc.name=e.target.value.slice(0,120)||'
 function saveProjectFile(){download(JSON.stringify(doc,null,2),safeName(doc.name)+'.starscene.json');toast('工程文件已保存')}
 $('#save-project').onclick=saveProjectFile;$('#new-project').onclick=()=>loadProject({schema:'starscene/1',name:'未命名场景',nodes:[],definitions:{},settings:{snap:1,rotateSnap:15},design:null},{undoable:true});$('#open-project').onclick=()=>$('#project-file').click();$('#project-file').onchange=async e=>{try{const file=e.target.files[0];if(!file)return;if(file.size>12000000)throw new Error('工程文件应小于 12 MB');const project=JSON.parse(await file.text());const r=await api('/api/project',{project,revision,source:'web-open'});revision=r.revision;loadProject(r.project,{undoable:true});toast('工程已打开')}catch(e){toast(e.message,true)}finally{e.target.value=''}};
 $('#reload-remote').onclick=async()=>{try{const r=await api('/api/project');remember();loadProject(r.project);revision=r.revision;dirty=false;conflict=false;$('#external-update').hidden=true;$('#save-state').textContent='已载入另一端工程';$('#save-dot').classList.remove('dirty')}catch(e){toast(e.message,true)}};$('#download-conflict').onclick=saveProjectFile;
-window.addEventListener('keydown',e=>{if(e.target.matches('input,textarea,select,[contenteditable]')||$$('dialog').some(d=>d.open))return;const mod=e.ctrlKey||e.metaKey;if(mod&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redo():undo()}else if(mod&&e.key.toLowerCase()==='y'){e.preventDefault();redo()}else if(mod&&e.key.toLowerCase()==='s'){e.preventDefault();saveProjectFile()}else if(mod&&e.key.toLowerCase()==='d'){e.preventDefault();duplicate()}else if(e.key==='Delete'||e.key==='Backspace'){e.preventDefault();removeSelection()}else if(e.key.toLowerCase()==='f')fitSelection();else if(['w','e','r'].includes(e.key.toLowerCase()))$(`[data-mode="${{w:'translate',e:'rotate',r:'scale'}[e.key.toLowerCase()]}"]`).click();else if(e.key==='/'){e.preventDefault();$('#asset-search').focus()}else if(e.key==='Escape')select([])});
+window.addEventListener('keydown', e => {
+  if (viewMove) {
+    e.preventDefault();
+    if (e.key === 'Escape' || e.key === 'Enter') finishViewMove(e.key === 'Enter');
+    return;
+  }
+  if (e.isComposing || e.target.closest?.('input,textarea,select,[contenteditable]') || $$('dialog').some(d => d.open)) return;
+  const mod = e.ctrlKey || e.metaKey;
+  const key = e.key.toLowerCase();
+  if (!mod && !e.altKey && key === 'g') {
+    e.preventDefault();
+    if (!e.repeat) startViewMove();
+  } else if (mod && key === 'z') {e.preventDefault();e.shiftKey?redo():undo()}
+  else if (mod && key === 'y') {e.preventDefault();redo()}
+  else if (mod && key === 's') {e.preventDefault();saveProjectFile()}
+  else if (mod && key === 'd') {e.preventDefault();duplicate()}
+  else if (e.key === 'Delete' || e.key === 'Backspace') {e.preventDefault();removeSelection()}
+  else if (key === 'f') fitSelection();
+  else if (['w','e','r'].includes(key)) $(`[data-mode="${{w:'translate',e:'rotate',r:'scale'}[key]}"]`).click();
+  else if (e.key === '/') {e.preventDefault();$('#asset-search').focus()}
+  else if (e.key === 'Escape') select([]);
+});
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
-async function boot(){try{const data=await api('/api/boot');catalog=data.catalog;byId=new Map(catalog.flatMap(a=>[[a.id,a],...(a.aliases||[]).map(x=>[x.id,a])]));provider=data.provider;revision=data.revision;$('#library-count').textContent=`${data.catalogStatus.total.toLocaleString()} 个本机模型 · ${data.catalogStatus.ready.toLocaleString()} 已绑定`;$('#asset-root-info').textContent=data.catalogStatus.assetRoot;loadProject(data.project);if(data.project.design)planFields(data.project.design);historyButtons();$('#save-state').textContent='已保存本机';$('#loading-overlay').hidden=true;if(!data.catalogStatus.libraryAvailable)toast('未找到素材库。完整版请确认 library 目录已完整解压，也可在设置中查看路径。',true);setInterval(async()=>{if(dirty||saving||dragging||generationBusy||conflict)return;try{const r=await api('/api/project');if(r.revision!==revision){revision=r.revision;loadProject(r.project);toast(r.source==='mcp'?'外部 AI 的工程修改已同步':'工程已从另一端同步')}}catch{}},3000)}catch(e){$('#loading-overlay b').textContent='本机服务连接失败';$('#loading-overlay span').textContent=e.message;toast(e.message,true)}}
+async function boot(){
+  try{
+    const data=await api('/api/boot');catalog=data.catalog;byId=new Map(catalog.flatMap(a=>[[a.id,a],...(a.aliases||[]).map(x=>[x.id,a])]));provider=data.provider;revision=data.revision;$('#library-count').textContent=`${data.catalogStatus.total.toLocaleString()} 个本机模型 · ${data.catalogStatus.ready.toLocaleString()} 已绑定`;$('#asset-root-info').textContent=data.catalogStatus.assetRoot;loadProject(data.project);if(data.project.design)planFields(data.project.design);historyButtons();$('#save-state').textContent='已保存本机';$('#loading-overlay').hidden=true;if(!data.catalogStatus.libraryAvailable)toast('未找到素材库。完整版请确认 library 目录已完整解压，也可在设置中查看路径。',true);
+    setInterval(async () => {
+      if (dirty || saving || dragging || generationBusy || conflict) return;
+      const requestedRevision = revision;
+      try {
+        const r = await api('/api/project');
+        if (r.revision === revision || revision !== requestedRevision || dirty || saving || dragging || generationBusy || conflict) return;
+        revision = r.revision;
+        loadProject(r.project);
+        toast(r.source === 'mcp' ? '外部 AI 的工程修改已同步' : '工程已从另一端同步');
+      } catch {}
+    }, 3000);
+  }catch(e){$('#loading-overlay b').textContent='本机服务连接失败';$('#loading-overlay span').textContent=e.message;toast(e.message,true)}
+}
 boot().then(()=>{if(location.hash==='#adopt-brief'){adoptGuidedBrief();window.history.replaceState(null,'',location.pathname)}});
