@@ -5,7 +5,7 @@ ROOT=Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:sys.path.insert(0,str(ROOT))
 from core.branding import TOOL, VERSION
 FILES={'server.py','launch.py','mcp_server.py','package_source.py','package_full.py','README.md','THIRD_PARTY.md','LICENSE','.gitignore','.gitattributes','config.example.json','启动星构.cmd','停止星构.cmd'}
-DIRS={'core','web','vendor','licenses','tests','docs','.github'}
+DIRS={'core','web','vendor','licenses','tests','docs','.github','skills'}
 MEDIA={'docs/images/editor-example.png'}
 EXAMPLES={'溪畔小聚.starscene.json','坐标校准.starscene.json','原生水体验证.starscene.json','mcp-config.example.json'}
 
@@ -13,13 +13,14 @@ def allowed(rel):
     """Only publish known source types and deliberately selected documentation media."""
     value=rel.as_posix();top=rel.parts[0]
     if value in FILES or value in MEDIA:return True
+    if top=='skills':return value=='skills/xinggou-scene/SKILL.md'
     if '__pycache__' in rel.parts or rel.name.endswith('.local.json'):return False
     if top=='examples':return rel.name in EXAMPLES and len(rel.parts)==2
     if top=='core':return rel.suffix=='.py'
     if top=='tests':return rel.suffix in ('.py','.cjs')
     if top=='docs':return rel.suffix in ('.md','.svg')
     if top=='.github':return rel.suffix in ('.yml','.yaml','.md')
-    if top=='licenses':return value=='licenses/three-LICENSE'
+    if top=='licenses':return value in {'licenses/three-LICENSE','licenses/lobe-icons-LICENSE'}
     if top=='vendor':return rel.suffix=='.py' or value in {
         'vendor/miliastra_tools/Template/GPT2Gia_entities.gia',
         'vendor/miliastra_tools/Template/GPT2Gia_decorations.gia'}

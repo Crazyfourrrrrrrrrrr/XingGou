@@ -8,10 +8,12 @@ from core.generator import Provider,generate_plan,generate_scene,generate_asset,
 from core.gia import export_scene,ExportBlocked
 from core.branding import TOOL,DISPLAY_NAME,VERSION
 from core.workflow import guide as workflow_guide,review as workflow_review
+from core.agent_links import AgentLinks
 
 ROOT=Path(__file__).resolve().parent
 class App:
     def __init__(self):
+        self.agents=AgentLinks(ROOT, os.environ.get('XINGGOU_AGENT_WORKSPACE'))
         self.catalog=Catalog();self.store=ProjectStore(ROOT/'projects',self.catalog);self.provider=Provider(ROOT/'projects');self.exports=ROOT/'exports'
         if not self.store.path.is_file():self.store.put(offline_scene(offline_plan('小型溪流营地，4栋木屋，森林、木桥和入口拱门'),self.catalog),source='sample')
     def boot(self):
@@ -62,6 +64,7 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/health':return self.json(dict(tool=TOOL,displayName=DISPLAY_NAME,root=str(ROOT),version=VERSION))
         if path=='/api/boot':return self.json(app.boot())
         if path=='/api/project':return self.json(app.store.get())
+        if path=='/api/agents':return self.json(app.agents.status(refresh=qs.get('refresh')==['1']))
         if path=='/api/catalog':return self.json(dict(assets=app.catalog.search(qs.get('q',[''])[0],qs.get('category',[''])[0],qs.get('ready',[''])[0]=='true',qs.get('limit',[60])[0])))
         if path=='/api/provider':return self.json(app.provider.status())
         if path=='/api/workflow':return self.json(workflow_guide())
@@ -91,6 +94,12 @@ class Handler(BaseHTTPRequestHandler):
         if not 0<length<=12_000_000:raise ValueError('请求内容应在 12 MB 以内')
         data=json.loads(self.rfile.read(length));app=self.server.app;path=urllib.parse.urlsplit(self.path).path
         if not isinstance(data,dict):raise ValueError('请求必须为 JSON 对象')
+        if path=='/api/agents/link':return self.json(app.agents.install(data.get('agent')))
+        if path=='/api/agents/open':return self.json(app.agents.launch(data.get('agent')))
+        if path=='/api/agents/scene-read':
+            state=app.store.get()
+            app.agents.record(data.get('agent'),data.get('client'),state)
+            return self.json(state)
         if path=='/api/project':return self.json(app.store.put(data.get('project'),data.get('revision'),data.get('source','web')))
         if path=='/api/bindings':return self.json(app.catalog.bind(data.get('assetId'),data.get('templateId')))
         if path=='/api/provider':return self.json(app.provider.configure(data))

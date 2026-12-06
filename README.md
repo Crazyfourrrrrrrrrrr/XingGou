@@ -187,6 +187,10 @@ AI 请求发送文字、草案及相关资产名称、编号和尺寸，不发�
 
 ## MCP 与开发
 
+在网页顶栏点 **本地助手**，选择已安装的客户端，点 **关联并测试**。星构会在专用工作目录写入客户端的 MCP 配置和 `xinggou-scene` 技能，并通过 stdio 读回当前工程名和版本。点 **打开助手** 后，可以问它「请用星构 MCP 读取当前工程，告诉我工程名和版本」。客户端调用 `scene_get` 后，面板会显示读回记录。部分助手首次启动会询问是否信任工作目录或启用 MCP。
+
+同一份星构安装共用一个助手工作目录，网页切换工程后，下一次读取会跟随当前工程。只想把技能装进自己的项目，也可以在目标项目目录运行面板里的 `npx skills add` 命令。该命令只安装技能，连接实时编辑器还需要 MCP 配置。
+
 启动编辑器后，可在支持 stdio MCP 的客户端中配置 `mcp_server.py`。参考 [MCP 配置示例](examples/mcp-config.example.json)填写本机 Python 命令及脚本路径。示例服务名为 `xinggou`；可用 `XINGGOU_URL` 指定已启动服务地址（兼容 `STARSCENE_URL`）。
 
 提供 `level_design_guide`（新关卡先澄清需求与确认平面）、`catalog_search`、`scene_get`、`scene_replace`、`scene_export`、`asset_recipes`。提交工程时必须携带读取到的 `revision`，防止覆盖网页修改；默认策略同样是原生资产优先、固定布景静态导出。

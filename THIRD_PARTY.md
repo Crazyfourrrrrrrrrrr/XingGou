@@ -8,6 +8,10 @@
 - 发布包 SHA-256：`ad66d724565ee29a2467277fa84daa5ed0211d6b8d446e9ef29f6bae0cd14144`。
 - 保留 build 与 examples/jsm 官方模块；编辑器引用本地副本，运行时无需 CDN。
 
+## 本地助手品牌图标
+
+助手列表使用 [Lobe Icons](https://github.com/lobehub/lobe-icons) 的静态 SVG，取自 `@lobehub/icons-static-svg` 1.107.0，随星构离线分发。MIT 许可证见 `licenses/lobe-icons-LICENSE`，品牌标识归各自权利人所有。
+
 ## Miliastra-Tools / GPT2Gia
 
 - 上游：<https://github.com/Ayn1631/Miliastra-Tools>
