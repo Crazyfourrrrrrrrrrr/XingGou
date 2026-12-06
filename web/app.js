@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {setupAgentLinks} from './agents.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {TransformControls} from 'three/addons/controls/TransformControls.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
@@ -334,7 +335,12 @@ $('#save-provider').onclick=async()=>{try{provider=await api('/api/provider',{ba
 $('#clear-key').onclick=async()=>{try{provider=await api('/api/provider',{clearKey:true});$('#provider-key').value='';toast('内存密钥已清除')}catch(e){toast(e.message,true)}};
 function help(title,build){$('#help-title').textContent=title;$('#help-content').replaceChildren();build($('#help-content'));$('#help-dialog').showModal()}
 $('#level-guide').onclick=()=>window.open('/guide','_blank','noopener');
-$('#mcp-help').onclick=()=>help('接入外部 AI 客户端',root=>{root.append(el('p','','先启动本机网页服务，再把 mcp_server.py 配置为支持 stdio MCP 的客户端工具。AI 可检索实际目录、读取和修改当前工程，网页会同步更新。'));const pre=el('pre');pre.textContent=JSON.stringify({mcpServers:{xinggou:{command:'python',args:['<星构目录>/mcp_server.py']}}},null,2);root.append(pre,el('p','','将 <星构目录> 换成此工具的绝对路径。使用有 Python 3.10+ 的解释器；本机接入示例在 examples/mcp-config.local.json。'),el('p','','新建关卡先用 level_design_guide 澄清需求、确认二维平面。工具包括 level_design_guide、catalog_search、scene_get、scene_replace、scene_export、asset_recipes。外部 AI 接口与账户由该客户端自行管理。'));});
+setupAgentLinks(api, async () => {
+  if (!doc) throw new Error('请等待工程加载');
+  await save();
+  if (conflict || saving || dirty) throw new Error('请先完成当前工程的保存或解决版本冲突');
+});
+$('#agent-manual-help').onclick=()=>help('接入外部 AI 客户端',root=>{root.append(el('p','','先启动本机网页服务，再把 mcp_server.py 配置为支持 stdio MCP 的客户端工具。AI 可检索实际目录、读取和修改当前工程，网页会同步更新。'));const pre=el('pre');pre.textContent=JSON.stringify({mcpServers:{xinggou:{command:'python',args:['<星构目录>/mcp_server.py']}}},null,2);root.append(pre,el('p','','将 <星构目录> 换成此工具的绝对路径。使用有 Python 3.10+ 的解释器；本机接入示例在 examples/mcp-config.example.json。'),el('p','','新建关卡先用 level_design_guide 澄清需求、确认二维平面。工具包括 level_design_guide、catalog_search、scene_get、scene_replace、scene_export、asset_recipes。外部 AI 接口与账户由该客户端自行管理。'));});
 $('#about').onclick=e=>{e.preventDefault();help('XingGou｜星构工具箱',root=>{root.append(el('p','','0.4.0 · 本机网页场景编辑器 · GPL-3.0 开源源码'),el('p','','场景预览使用你的本机模型库；默认使用千星现成完整原生资产，固定布景导出为独立静态单位。缺少匹配模型且明确允许时，才以基元组合补充独特造型。完整版包含配套模型和贴图，源码版可配置自己的素材库。游戏资产仍保留原有权利。'),el('p','','Three.js 0.180.0（MIT），GIA 编码与模板来自 Ayn1631/Miliastra-Tools（GPL-3.0）。详细来源、许可和使用方式见工具目录 README.md 与 THIRD_PARTY.md。'));const a=el('a','','Miliastra-Tools 上游源码 ↗');a.href='https://github.com/Ayn1631/Miliastra-Tools';a.target='_blank';a.rel='noreferrer';root.append(a)})};
 
 $('#undo').onclick=undo;$('#redo').onclick=redo;$('#settings').onclick=openSettings;$('#export').onclick=exportGia;$('#export-glb').onclick=exportGLB;$('#duplicate').onclick=duplicate;$('#delete').onclick=removeSelection;$('#group').onclick=groupSelection;$('#ungroup').onclick=ungroup;$('#focus').onclick=()=>fitSelection();$('#view-iso').onclick=()=>fitSelection(true);$('#view-top').onclick=()=>fitSelection(true,true);$('#grid-toggle').onclick=e=>{grid.visible=!grid.visible;e.currentTarget.classList.toggle('active',grid.visible)};
